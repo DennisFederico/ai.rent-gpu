@@ -1,0 +1,161 @@
+# Linux port of the home PC's (Windows) llama-swap config for a rented GPU box, used with scripts/bootstrap.sh
+# before the image existed (the image generates its own config: image/gen-config.sh).
+# Same models, context sizes, sampling and KV settings. Changes vs. the Windows config:
+#   - paths -> /workspace
+#   - everything on the GPU: -ngl 999, no -ncmoe / -fit (an OOM is a result, not something to hide)
+#   - mmproj offloaded to the GPU (dropped --no-mmproj-offload)
+#   - dropped --load-mode mlock (container memlock limits) and --repack (CPU-only weight repacking)
+#   - listens on 127.0.0.1 only: reach it through an SSH tunnel, nothing is exposed publicly
+#   - Gemma dropped after testing; its presets are kept in llama-swap.with-gemma.yaml
+#   - added a Qwen3.6 Q6 preset and Qwen3.8-27B (dense) for the quality comparison
+#   - sampling = each model card's recommendation (2026-10-30): Qwen3.6 'thinking, precise coding' temp 0.6 /
+#     top_p 0.95 / top_k 20 / min_p 0 / presence 0 (home config uses temp 0.85); Qwen3.8 'thinking' temp 1.0, same rest
+listen: "127.0.0.1:9090"
+ttl: 3600
+unloadTimeout: 30
+
+macros:
+  llama-server: /workspace/llama.cpp/build/bin/llama-server
+  models: /workspace/models
+
+models:
+  qwen36-35B-A3B-MTP:
+    aliases: ["qwen", "qwen3.6"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.6-35B-A3B-MTP-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+      -mm ${models}/Qwen3.6-35B-A3B-MTP-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 256000 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd f16 -ctvd f16
+      --host 127.0.0.1 --port ${PORT} -a qwen36-35B-A3B-MTP
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # Same model and settings as above, 6-bit instead of 4-bit weights (32.6 GB vs 22.9 GB), full native context.
+  qwen36-35B-A3B-Q6-MTP:
+    aliases: ["qwen-q6", "qwen3.6-q6"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.6-35B-A3B-MTP-GGUF/Qwen3.6-35B-A3B-UD-Q6_K_XL.gguf
+      -mm ${models}/Qwen3.6-35B-A3B-MTP-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 262144 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd f16 -ctvd f16
+      --host 127.0.0.1 --port ${PORT} -a qwen36-35B-A3B-Q6-MTP
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # RTX 5090 candidate: 5-bit weights (27.2 GB) + q8_0 KV (2.5 GiB at 262K instead of 5 GiB). Loaded on a 48 GB card
+  # first to measure its real VRAM against the 32 GB budget.
+  qwen36-35B-A3B-Q5-MTP:
+    aliases: ["qwen-q5", "qwen3.6-q5"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.6-35B-A3B-MTP-GGUF/Qwen3.6-35B-A3B-UD-Q5_K_XL.gguf
+      -mm ${models}/Qwen3.6-35B-A3B-MTP-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 262144 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 0.6 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk q8_0 -ctv q8_0 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd q8_0 -ctvd q8_0
+      --host 127.0.0.1 --port ${PORT} -a qwen36-35B-A3B-Q5-MTP
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # RTX 5090 candidate for Qwen3.8: 4-bit weights (17.6 GB) + q8_0 KV, otherwise identical to qwen38-27B-MTP below.
+  qwen38-27B-Q4-MTP:
+    aliases: ["qwen3.8-q4", "qwen38-q4"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
+      -md ${models}/Qwen3.8-27B-GGUF/MTP/mtp-Qwen3.8-27B-Q4_0.gguf
+      -mm ${models}/Qwen3.8-27B-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 262144 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk q8_0 -ctv q8_0 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd q8_0 -ctvd q8_0
+      --host 127.0.0.1 --port ${PORT} -a qwen38-27B-Q4-MTP
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # 32 GB fallback (session 4): same as qwen38-27B-Q4-MTP, but the vision projector stays on the CPU
+  # (--no-mmproj-offload, ~0.9 GB VRAM back). Images get slower to encode; text is unaffected.
+  qwen38-27B-Q4-MTP-cpummproj:
+    aliases: ["qwen38-q4-cpummproj"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q4_K_XL.gguf
+      -md ${models}/Qwen3.8-27B-GGUF/MTP/mtp-Qwen3.8-27B-Q4_0.gguf
+      -mm ${models}/Qwen3.8-27B-GGUF/mmproj-F16.gguf --no-mmproj-offload
+      --image-min-tokens 1024
+      -c 262144 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk q8_0 -ctv q8_0 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd q8_0 -ctvd q8_0
+      --host 127.0.0.1 --port ${PORT} -a qwen38-27B-Q4-MTP-cpummproj
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # Qwen3.8-27B: dense, 64 layers (16 full-attention). Its f16 KV cache is 64 KiB/token = 16 GiB at 262K, which
+  # does not fit next to the 25 GB weights on a 46 GB card, so the KV cache is q8_0 (8 GiB). Sampling is the
+  # model card's thinking-mode recommendation. MTP comes as a separate draft file in this repo.
+  qwen38-27B-MTP:
+    aliases: ["qwen3.8", "qwen38"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q6_K_XL.gguf
+      -md ${models}/Qwen3.8-27B-GGUF/MTP/mtp-Qwen3.8-27B-Q4_0.gguf
+      -mm ${models}/Qwen3.8-27B-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 262144 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk q8_0 -ctv q8_0 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd q8_0 -ctvd q8_0
+      --host 127.0.0.1 --port ${PORT} -a qwen38-27B-MTP
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # Same as qwen38-27B-MTP for 2× RTX 3090: the default layer split overfills GPU1 (it also holds the output layers,
+  # the MTP draft and the compute buffers), so -ts 56,44 moves layers to GPU0 (session 3).
+  qwen38-27B-MTP-2x3090:
+    aliases: ["qwen38-q6-2x3090"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.8-27B-GGUF/Qwen3.8-27B-UD-Q6_K_XL.gguf
+      -md ${models}/Qwen3.8-27B-GGUF/MTP/mtp-Qwen3.8-27B-Q4_0.gguf
+      -mm ${models}/Qwen3.8-27B-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 262144 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload -ts 56,44
+      --temp 1.0 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk q8_0 -ctv q8_0 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd q8_0 -ctvd q8_0
+      --host 127.0.0.1 --port ${PORT} -a qwen38-27B-MTP-2x3090
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup

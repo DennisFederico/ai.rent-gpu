@@ -1,0 +1,23 @@
+# Private test notes and raw logs (kept locally; not needed to rent a box)
+/GPU_TEST_LOG.md
+/results/
+/temp/
+
+# Nothing about a live box is ever committed: the ledger and the per-box SSH known_hosts files live in ~/.rent-gpu/
+RENTALS.md
+.ssh_known_hosts*
+known_hosts*
+
+# Keys and secrets, in case one is ever copied here
+*.pem
+*.key
+id_rsa*
+id_ed25519*
+.env
+
+# Local tool state
+.claude/settings.local.json
+__pycache__/
+*.pyc
+.DS_Store
+Thumbs.db

@@ -1,0 +1,125 @@
+# Linux port of the home PC's (Windows) llama-swap config for a rented GPU box, with the Gemma presets kept for
+# reference (dropped after testing). Used with scripts/bootstrap.sh before the image existed.
+# Same models, context sizes, sampling and KV settings. Changes vs. the Windows config:
+#   - paths -> /workspace
+#   - everything on the GPU: -ngl 999, no -ncmoe / -fit (an OOM is a result, not something to hide)
+#   - mmproj offloaded to the GPU (dropped --no-mmproj-offload)
+#   - dropped --load-mode mlock (container memlock limits) and --repack (CPU-only weight repacking)
+#   - listens on 127.0.0.1 only: reach it through an SSH tunnel, nothing is exposed publicly
+#   - Gemma: -c 131072 (trained for 262K, but it looped in reasoning at ~162K in a real session) and, on the thinking preset,
+#     --reasoning-budget 8192 so a runaway think block gets cut off instead of eating the output limit
+listen: "127.0.0.1:9090"
+ttl: 3600
+unloadTimeout: 30
+
+macros:
+  llama-server: /workspace/llama.cpp/build/bin/llama-server
+  models: /workspace/models
+
+models:
+  qwen36-35B-A3B-MTP:
+    aliases: ["qwen", "qwen3.6"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/Qwen3.6-35B-A3B-MTP-GGUF/Qwen3.6-35B-A3B-UD-Q4_K_XL.gguf
+      -mm ${models}/Qwen3.6-35B-A3B-MTP-GGUF/mmproj-F16.gguf
+      --image-min-tokens 1024
+      -c 256000 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 0.85 --top-k 20 --top-p 0.95 --min-p 0 --repeat-last-n 0
+      -rea auto --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --spec-draft-n-max 2 --spec-type draft-mtp -ctkd f16 -ctvd f16
+      --host 127.0.0.1 --port ${PORT} -a qwen36-35B-A3B-MTP
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  gemma4-26-it:
+    aliases: ["gemma-it", "gemma4-it"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/gemma-4-26B-A4B-it-qat-GGUF/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf
+      -mm ${models}/gemma-4-26B-A4B-it-qat-GGUF/mmproj-F16.gguf
+      --spec-type none
+      -c 131072 -b 2048 -ub 1024
+      -cram 16384 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1 --top-k 64 --top-p 0.95 --min-p 0.05 --repeat-last-n 0
+      --reverse-prompt "<turn|>" --reverse-prompt "<tool_call|>"
+      -rea off
+      --chat-template-file ${models}/gemma-4-26B-A4B-it-qat-GGUF/gemma4-26b-31b-nothink.jinja
+      --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --host 127.0.0.1 --port ${PORT} -a gemma4-26-it
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  gemma4-26-mtp:
+    aliases: ["gemma-mtp", "gemma4-mtp"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/gemma-4-26B-A4B-it-qat-GGUF/gemma-4-26B-A4B-it-qat-UD-Q4_K_XL.gguf
+      -md ${models}/gemma-4-26B-A4B-it-qat-GGUF/mtp-gemma-4-26B-A4B-it.gguf
+      -mm ${models}/gemma-4-26B-A4B-it-qat-GGUF/mmproj-F16.gguf
+      --spec-type draft-mtp
+      -c 131072 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1 --top-k 64 --top-p 0.95 --min-p 0.05 --repeat-last-n 0
+      -rea auto
+      --reasoning-budget 8192 --reasoning-budget-message "Time to stop thinking and give the answer."
+      --chat-template-file ${models}/gemma-4-26B-A4B-it-qat-GGUF/gemma4-26b-31b.jinja
+      --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --spec-draft-n-max 2 -ctkd f16 -ctvd f16
+      --host 127.0.0.1 --port ${PORT} -a gemma4-26-mtp
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  # Quality tests (2026-10-29): the 26B QAT Q4 preset above loops in reasoning in long agentic sessions.
+  # Same sampling/template/MTP as gemma4-26-mtp; only the weights change. Reasoning budget 4096 so the cut-off
+  # lands well before the client's output limit (an 8,278-token think block hit it at 8192).
+  gemma4-31-q6-mtp:
+    aliases: ["gemma31", "gemma4-31"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/gemma-4-31B-it-GGUF/gemma-4-31B-it-UD-Q6_K_XL.gguf
+      -md ${models}/gemma-4-31B-it-GGUF/mtp-gemma-4-31B-it.gguf
+      -mm ${models}/gemma-4-31B-it-GGUF/mmproj-F16.gguf
+      --spec-type draft-mtp
+      -c 131072 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1 --top-k 64 --top-p 0.95 --min-p 0.05 --repeat-last-n 0
+      -rea auto
+      --reasoning-budget 4096 --reasoning-budget-message "Time to stop thinking and give the answer."
+      --chat-template-file ${models}/gemma-4-31B-it-GGUF/gemma4-26b-31b.jinja
+      --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --spec-draft-n-max 2 -ctkd f16 -ctvd f16
+      --host 127.0.0.1 --port ${PORT} -a gemma4-31-q6-mtp
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+
+  gemma4-26-q8-mtp:
+    aliases: ["gemma26-q8", "gemma4-26-q8"]
+    cmd: >
+      ${llama-server}
+      -m ${models}/gemma-4-26B-A4B-it-GGUF/gemma-4-26B-A4B-it-UD-Q8_K_XL.gguf
+      -md ${models}/gemma-4-26B-A4B-it-GGUF/mtp-gemma-4-26B-A4B-it.gguf
+      -mm ${models}/gemma-4-26B-A4B-it-GGUF/mmproj-F16.gguf
+      --spec-type draft-mtp
+      -c 131072 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1 --top-k 64 --top-p 0.95 --min-p 0.05 --repeat-last-n 0
+      -rea auto
+      --reasoning-budget 4096 --reasoning-budget-message "Time to stop thinking and give the answer."
+      --chat-template-file ${models}/gemma-4-26B-A4B-it-GGUF/gemma4-26b-31b.jinja
+      --jinja
+      -ctk f16 -ctv f16 --kv-unified
+      --spec-draft-n-max 2 -ctkd f16 -ctvd f16
+      --host 127.0.0.1 --port ${PORT} -a gemma4-26-q8-mtp
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup

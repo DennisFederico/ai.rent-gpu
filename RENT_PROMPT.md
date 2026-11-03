@@ -1,0 +1,80 @@
+# On-demand Qwen box: copy-paste prompt
+
+Open Claude Code in this repository's folder, fill in the first two lines, and paste into a new chat. It needs no
+test history; details of the image and why each preset exists are in `image/README.md`.
+
+The rental ledger lives outside the repo, in `~/.rent-gpu/RENTALS.md` (created from `RENTALS.template.md` on first
+use), with each box's SSH known_hosts file in `~/.rent-gpu/known_hosts/`. Nothing about a live box gets committed.
+
+```text
+Rent a GPU box in Europe and serve my Qwen models for Kilo Code, using my prebuilt image.
+
+Models: <both | qwen38 | qwen36>   (default both: QWEN38='Q8' QWEN36='Q8' on one 48 GB card)
+Max price: <0.80> $/h all-in. If the best box is under this, rent it without asking; otherwise ask me.
+
+Rules:
+- Europe only (UK, NO, CH and IS count). US only if I agree. Never Asia.
+- Read ~/.rent-gpu/RENTALS.md first (if missing, create it from RENTALS.template.md in this folder). If a rental
+  is active, tell me before renting another.
+- Check the balance first (Vast: `vastai show user --raw` credit; RunPod: billing). If it covers less than ~4 h at
+  the price, tell me before renting.
+- Keep ~/.rent-gpu/RENTALS.md up to date: the active rental, every change, and the final cost. Never write box
+  details (IP, ports, host keys) into this repository.
+- Keep me posted at each step, and tell me when you need me.
+- Vast CLI: always --raw, `destroy instance <id> -y`, `show instances-v1 --limit 25`.
+
+Image: ghcr.io/dennisfederico/llamacpp-qwen38:139997d-v260. It downloads the models named in QWEN38 / QWEN36 and
+offers only the presets that fit (image/README.md).
+
+Box:
+- Best: one 48 GB card (RTX PRO 5000 preferred; A40 / A6000 fit but are 2-3x slower), disk 100 GB for both models,
+  60 GB for one. Also fine: 64 GB+ (2x 5090, RTX PRO 6000).
+- Fallbacks, Qwen3.8 only and lower quality: one 32 GB 5090 (QWEN38='Q4' -> qwen38-q4-256k), 2x 3090
+  (QWEN38='Q6' -> qwen38-q6-256k). Ask me before choosing one of these.
+
+1. Find the best box on both providers.
+   - Vast: `vastai search offers 'gpu_ram>=46 num_gpus=1 rentable=true direct_port_count>=1 cuda_vers>=12.8
+     reliability>0.97 disk_space>=<disk> geolocation in [<EU countries>,GB,NO,CH,IS]' -o dph_total --raw`
+     (and a 64 GB+ search if nothing good). All-in $/h = dph_total + (download GB x inet_down_cost) / 4.
+     Downloads: both models ~66 GB, Qwen3.8 Q8 only ~36 GB, Qwen3.6 only ~33 GB (incl. ~3 GB of image).
+   - RunPod: list-gpu-types with include=AVAILABILITY, product=POD, minCudaVersion=12.8; EU data centers only.
+     RunPod has no download fees.
+   - Prefer faster cards when the price is close (PRO 5000 Q8: ~44 t/s; 5090 Q4: ~59 t/s; 2x 3090: ~35 t/s).
+   - Show me the top 3 with all-in prices, then rent per the max-price rule. Offer ids change: re-check just before
+     renting.
+2. Rent it.
+   - Vast: `vastai create instance <offer> --image <image> --disk <disk> --ssh --direct --cancel-unavail
+     --label qwen-box --onstart-cmd "QWEN38='<Q8 or empty>' QWEN36='<Q8 or empty>' /opt/qwen/start.sh"`.
+     SSH key: ~/.ssh/vast-ia.
+   - RunPod: create-pod with the image, env QWEN38 / QWEN36, port 22/tcp, startSsh, containerDiskInGb 20, and a volume
+     disk of the size above mounted at /workspace. SSH key: ~/.ssh/runpod-io.
+3. Verify the host key before trusting the box.
+   - Compare `ssh-keyscan -t ed25519 -p <direct port> <ip>` with the fingerprint start.sh prints in
+     /workspace/start.log (Vast: read it through the proxy, ssh -p <proxy port> root@sshN.vast.ai; RunPod: pod logs).
+   - Save the scan as ~/.rent-gpu/known_hosts/<vast|runpod>-<instance id>; from then on use
+     StrictHostKeyChecking=yes.
+   - If the key's comment is root@buildkitsandbox, stop and tell me: that is the old, insecure image.
+4. Wait for /workspace/READY (~5-8 min). If /workspace/FAILED appears, show me the end of start.log.
+5. Open the tunnel yourself (in the background):
+   `ssh -N -L 127.0.0.1:19091:127.0.0.1:9090 -i <key> -o UserKnownHostsFile=<known_hosts file>
+   -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -p <direct port> root@<ip>`.
+   Then send one short request to each model the box offers.
+6. Hand over:
+   - Kilo: base URL http://127.0.0.1:19091/v1, any API key, and the model names with their context windows:
+     qwen38-q8-256k 262144 (deeper, slower), qwen36-q8-256k 262144 (fast executor),
+     qwen38-q8-512k-q4kv 524288 (only for reading huge inputs, not agentic work). Remind me that Kilo needs the
+     context window set for every model name, or it overflows instead of compacting.
+   - The exact tunnel command for me to run in PowerShell if it drops, with paths written as $HOME\... (PowerShell
+     expands it; never hardcode my user folder), e.g. `-i $HOME\.ssh\vast-ia
+     -o UserKnownHostsFile=$HOME\.rent-gpu\known_hosts\vast-<id>`.
+   - The box's $/h. Record all of it in ~/.rent-gpu/RENTALS.md.
+7. Changes (another model, a restart, ...): do them on the same box when possible and record them in
+   ~/.rent-gpu/RENTALS.md.
+   Switching models in Kilo needs nothing on the box: llama-swap swaps in ~20-30 s.
+8. When I say I'm done:
+   - Close the tunnel, destroy the box, and confirm by a read that nothing is running on either provider.
+   - Report the cost and the remaining balance, move the rental to History in ~/.rent-gpu/RENTALS.md, and delete
+     its ~/.rent-gpu/known_hosts/ file.
+```
+
+Image details and troubleshooting: `image/README.md`.

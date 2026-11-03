@@ -1,0 +1,5 @@
+# Only these files go into the image build (keeps results/ logs and SSH host keys out of it).
+*
+!image/start.sh
+!image/gen-config.sh
+!scripts/bench.sh
