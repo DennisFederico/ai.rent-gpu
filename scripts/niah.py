@@ -64,7 +64,12 @@ def main():
     ap.add_argument("--tokens", type=int, action="append", required=True, help="document size, repeatable")
     ap.add_argument("--needles", type=int, default=8)
     ap.add_argument("--out", required=True)
+    ap.add_argument("--max-tokens", type=int, default=32, help="raise for Inkling 2: effort none still thinks a little")
+    ap.add_argument("--effort", help="reasoning_effort for the chat template (Inkling 2), e.g. none")
     a = ap.parse_args()
+    kwargs = {"enable_thinking": False}
+    if a.effort:
+        kwargs["reasoning_effort"] = a.effort
 
     book = load_book(a.book)
     items = needles(a.needles)
@@ -85,8 +90,8 @@ def main():
             try:
                 r = post("/v1/chat/completions", {
                     "model": a.model, "messages": [{"role": "user", "content": q}],
-                    "temperature": 0, "max_tokens": 32,
-                    "chat_template_kwargs": {"enable_thinking": False}})
+                    "temperature": 0, "max_tokens": a.max_tokens,
+                    "chat_template_kwargs": kwargs})
                 answer = (r["choices"][0]["message"].get("content") or "").strip()
                 tm = r.get("timings", {})
                 err = None

@@ -10,6 +10,11 @@
 #   qwen38-q6-256k, qwen38-q4-256k   fallbacks for smaller boxes (2x 3090, 32 GB 5090).
 #   Not offered: Q6 512K with q5_0 KV and Q4 512K with q8_0 KV (garbage output at long context, session 6).
 #
+#   inkling2-q8-256k, -352k, -448k, -512k (and -q4-)   Inkling 2 Mini, native 1M context (no YaRN), f16 KV if it fits,
+#                         else q8_0. One GPU only (the loop layers break multi-GPU splits). Q8 256K q8_0: 29.5 GB measured.
+#                         352K (drafter) and 448K (no drafter) are the largest that fit a 32 GB card; 448K never has a
+#                         drafter. 512K needs ~44 GB (48 GB card, f16 KV). Nothing above 256K measured yet.
+#
 # VRAM estimate (MiB), fitted to the measurements of sessions 2-6:
 #   weights + 6108 (MTP draft, mmproj, buffers) + KV,   KV per 262,144 tokens: q8_0 8192, q4_0 4337
 #   + 3522 per extra 262,144 tokens beyond 256K (compute buffers and the draft's context grow too; session 6)
@@ -18,12 +23,20 @@
 # On cards under 40 GB a Q4 variant with the mmproj on the CPU is added (qwen38-q4-256k-cpummproj).
 # On 2 GPUs: -ts 56,44 (the default split overfills GPU1; session 3).
 #
-# Env overrides: TS (tensor split for 2 GPUs, default 56,44).
+# Inkling 2 Mini estimate: weights + 792 (mmproj, sliding window KV, buffers) + KV of the 8 global layer passes (per
+#   262,144 tokens: f16 8192, q8_0 4352) + with a drafter 2050 + its KV (f16 1024, q8_0 544) + margin 1000.
+#   Fitted to the Q8 256K q8_0 measurements on an RTX PRO 4500 (2026-11-25): 26,952 MiB without drafter, 29,546
+#   with the new one (peak in a Kilo task). Other contexts and f16 are extrapolated, assuming compute buffers do not
+#   grow with context (unverified; on Qwen they did).
+#
+# Env overrides: TS (tensor split for 2 GPUs, default 56,44). INKLING_DRAFT = new (default, --spec-draft-n-max 3) |
+# old (n-max 2) | none; INKLING_DRAFT_N overrides n-max; INKLING_BIN, INKLING_UB (ubatch, default 512).
 set -euo pipefail
 
 M="${1:-/workspace/models}"
 D38="$M/Qwen3.8-27B-GGUF"
 D36="$M/Qwen3.6-27B-MTP-GGUF"
+DINK="$M/Inkling-2-Mini-GGUF"
 BIN=/opt/llama.cpp/bin/llama-server
 read -r NGPU VRAM < <(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits |
   awk '{ n++; s += $1 } END { print n, s }')
@@ -102,3 +115,63 @@ if [ -f "$F36" ] && fits "$F36" 262144 q8_0; then
   # MTP head is inside the GGUF: no -md.
   preset qwen36-q8-256k "$F36" 262144 q8_0 "" "$D36/mmproj-F16.gguf" "$S36" "$(split)"
 fi
+
+# ---- Inkling 2 Mini (Unsloth's llama.cpp build)
+# Drafter default = new, n-max 3: with thinking on (RTX PRO 4500, temp 1.0) 88.6 / 73.5 t/s on a debugging / coding
+# prompt, against 69.6 / 69.7 without a drafter and 80.0 / 69.9 with the old one at 2. With thinking off no drafter is
+# faster. Unsloth's own tests prefer the old drafter at 2.
+IBIN="${INKLING_BIN:-/opt/llama.cpp-unsloth/bin/llama-server}"
+case "${INKLING_DRAFT:-new}" in
+  old) IDRAFT="$DINK/dspark-Inkling-2-Mini-Q8_0_Old.gguf"; IN="${INKLING_DRAFT_N:-2}" ;;
+  new) IDRAFT="$DINK/dspark-Inkling-2-Mini-Q8_0.gguf"; IN="${INKLING_DRAFT_N:-3}" ;;
+  none) IDRAFT="" ;;
+  *) echo "unknown INKLING_DRAFT '$INKLING_DRAFT' (use old, new or none)" >&2; exit 1 ;;
+esac
+ink_need_mib() { # <weights file> <ctx> <kv> <drafter path or "">
+  local kv=8192 kvd=1024 d=0
+  [ "$3" = q8_0 ] && kv=4352 kvd=544
+  [ -n "$4" ] && d=$((2050 + kvd * $2 / 262144))
+  echo $(($(weights_mib "$1") + 792 + kv * $2 / 262144 + d + 1000))
+}
+# Output is capped (-n): the model card warns of endless reasoning loops, and --reasoning-budget re-arms on every new
+# thinking block (llama.cpp #32836). A client that sends max_tokens may override the cap.
+ink_preset() { # <id> <weights file> <ctx> <kv> <drafter path or "">
+  local spec="" dname=none
+  if [ -n "$5" ]; then
+    spec="-md $5 -ngld 999 --spec-type draft-dspark --spec-draft-n-max $IN -ctkd $4 -ctvd $4"
+    dname="${INKLING_DRAFT:-new}"
+  fi
+  cat << EOF
+
+  # est. $(ink_need_mib "$2" "$3" "$4" "$5") MiB (incl. margin) of $VRAM; KV $4; drafter $dname
+  $1:
+    cmd: >
+      $IBIN
+      -m $2
+      -mm $DINK/mmproj-F16.gguf
+      $spec
+      -c $3 -b 2048 -ub ${INKLING_UB:-512}
+      -cram 8192 -t 8
+      -ngl 999 -fa on -kvo --op-offload
+      --temp 1.0 --top-k 0 --top-p 1.0 --min-p 0
+      -n 32768 -rea auto --jinja
+      -ctk $4 -ctv $4 --kv-unified
+      --host 127.0.0.1 --port \${PORT} -a $1
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+EOF
+}
+for Q in Q8 Q4; do
+  F="$DINK/Inkling-2-Mini-UD-${Q}_K_XL.gguf"
+  if [ ! -f "$F" ] || [ "$NGPU" -ne 1 ]; then continue; fi
+  # <context in K>:<drafter or "">
+  for P in "256:$IDRAFT" "352:$IDRAFT" "448:" "512:$IDRAFT"; do
+    K="${P%%:*}" DR="${P#*:}"
+    for KV in f16 q8_0; do
+      if [ "$(ink_need_mib "$F" $((K * 1024)) "$KV" "$DR")" -le "$VRAM" ]; then
+        ink_preset "inkling2-${Q,,}-${K}k" "$F" $((K * 1024)) "$KV" "$DR"
+        break
+      fi
+    done
+  done
+done

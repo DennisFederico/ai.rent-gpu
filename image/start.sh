@@ -4,6 +4,8 @@
 #
 # QWEN38="Q8" (default) | "Q6" | "Q4" | e.g. "Q4 Q8" | "" (none)   Qwen3.8-27B quants to download, with MTP + mmproj.
 # QWEN36="Q8" | "" (default: none)                                 Qwen3.6-27B Q8_0 (MTP built in) + mmproj.
+# INKLING="Q8" | "Q4" | "Q8 Q4" | "" (default: none)             Inkling 2 Mini UD quants + DSpark drafters + mmproj.
+#   INKLING_DRAFT=new (default) | old | none                       which drafter the presets use (gen-config.sh).
 # A /workspace/llama-swap.yaml uploaded before boot (or before a re-run) replaces the generated config.
 # Progress: /workspace/start.log. Ends with /workspace/READY, or /workspace/FAILED and the reason in the log.
 set -uo pipefail
@@ -15,8 +17,12 @@ mkdir -p "$MODELS" "$RESULTS"
 rm -f "$WS/READY" "$WS/FAILED"
 exec > >(tee -a "$WS/start.log") 2>&1
 
-hold() {  # as PID 1 the container must stay up, so SSH still works to look at what happened
-  if [ "$$" -eq 1 ]; then exec sleep infinity; fi
+hold() {  # as the container command the container must stay up, so SSH still works to look at what happened
+  # Plain Docker runs this as PID 1. RunPod puts docker-init in front ("docker-init -- ... /opt/qwen/start.sh"), so it
+  # is PID 1's child there; exiting would restart the pod in a loop. A re-run over SSH or Vast's onstart just exits.
+  if [ "$$" -eq 1 ] || { [ "$PPID" -eq 1 ] && tr '\0' ' ' < /proc/1/cmdline | grep -q '/opt/qwen/start\.sh'; }; then
+    exec sleep infinity
+  fi
   exit "${1:-0}"
 }
 fail() { echo "== FAILED: $*"; touch "$WS/FAILED"; hold 1; }
@@ -47,8 +53,9 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader ||
 
 Q38="${QWEN38-Q8}"
 Q36="${QWEN36:-}"
-echo "== download: QWEN38='$Q38' QWEN36='$Q36'"
-[ -n "$Q38$Q36" ] || fail "nothing to download: set QWEN38 and/or QWEN36"
+INK="${INKLING:-}"
+echo "== download: QWEN38='$Q38' QWEN36='$Q36' INKLING='$INK'"
+[ -n "$Q38$Q36$INK" ] || fail "nothing to download: set QWEN38, QWEN36 and/or INKLING"
 files=()
 for q in $Q38; do
   case "$q" in
@@ -70,6 +77,19 @@ case "$Q36" in
     ;;
   *) fail "unknown quant '$Q36' in QWEN36 (only Q8)" ;;
 esac
+files=()
+for q in $INK; do
+  case "$q" in
+    Q4 | Q8) files+=("Inkling-2-Mini-UD-${q}_K_XL.gguf") ;;
+    *) fail "unknown quant '$q' in INKLING (use Q8 and/or Q4)" ;;
+  esac
+done
+if [ ${#files[@]} -gt 0 ]; then
+  # Both drafters, so they can be compared on the box (gen-config.sh has the measurements).
+  hf download unsloth/Inkling-2-Mini-GGUF \
+    "${files[@]}" mmproj-F16.gguf dspark-Inkling-2-Mini-Q8_0_Old.gguf dspark-Inkling-2-Mini-Q8_0.gguf \
+    --local-dir "$MODELS/Inkling-2-Mini-GGUF" > /dev/null || fail "hf download Inkling 2 Mini"
+fi
 ls -l "$MODELS"/*/*.gguf "$MODELS"/*/MTP/*.gguf 2> /dev/null
 df -h "$WS" | tail -1
 

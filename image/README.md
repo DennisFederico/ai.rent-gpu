@@ -1,13 +1,16 @@
 # llamacpp-qwen38 image
 
 A prebuilt box for rented GPUs: "rent, wait ~5–8 min, connect" instead of building llama.cpp every time. It serves
-Qwen3.8-27B and Qwen3.6-27B through llama-swap. To rent one on demand, use `RENT_PROMPT.md` (repo root).
+Qwen3.8-27B, Qwen3.6-27B and Inkling 2 Mini through llama-swap. To rent one on demand, use `RENT_PROMPT.md` (repo root).
 
 ## Contents
 
-- llama.cpp `139997d`, built for Ampere (sm_86: RTX 3090, A40) and Blackwell (sm_120: RTX 5090, RTX PRO), with
-  CUDA 12.8.1.
-- llama-swap v260.
+Tag `b12728-v275-cuda13-r3` (tag `b12728-v275-cuda13` **restarts in a loop on RunPod**: do not use it; tag `139997d-v260`
+has llama.cpp `139997d`, CUDA 12.8.1 and llama-swap v260, and no Inkling):
+
+- llama.cpp b12728 for Qwen and Unsloth's fork `b12676-mix-c32dcc8` for Inkling 2 Mini, both built for Ampere (sm_86:
+  RTX 3090, A40) and Blackwell (sm_120: RTX 5090, RTX PRO), with CUDA 13.0.3. Hosts need CUDA 13.0+ (driver 580+).
+- llama-swap v275.
 - The Hugging Face `hf` CLI, sshd, tmux, curl and jq.
 - `scripts/bench.sh`, copied to `/opt/qwen/bench.sh`.
 - No model files and no secrets.
@@ -22,8 +25,10 @@ Qwen3.8-27B and Qwen3.6-27B through llama-swap. To rent one on demand, use `RENT
    |---|---|---|---:|
    | `QWEN38` | `Q8` (default), `Q6`, `Q4`, several (`"Q4 Q8"`), or `""` | `unsloth/Qwen3.8-27B-GGUF` UD-<q>_K_XL + MTP draft + mmproj | Q8 ~33 GB, Q6 ~27 GB, Q4 ~19 GB |
    | `QWEN36` | `Q8`, or unset (default: none) | `unsloth/Qwen3.6-27B-MTP-GGUF` Q8_0 (MTP built in) + its own mmproj | ~30 GB |
+   | `INKLING` | `Q8`, `Q4`, both (`"Q8 Q4"`), or unset (default: none) | `unsloth/Inkling-2-Mini-GGUF` UD-<q>_K_XL + both DSpark drafters + mmproj; `INKLING_DRAFT` = `new` (default) / `old` / `none` picks the drafter | Q8 ~24 GB, Q4 ~19 GB |
 
-   Disk: 60 GB for one model; **100 GB for `QWEN38=Q8 QWEN36=Q8`** (~63 GB of models).
+   Disk: 60 GB for one model; **100 GB for two** (`QWEN38=Q8 INKLING=Q8` ~57 GB of models, `QWEN38=Q8 QWEN36=Q8`
+   ~63 GB); 140 GB for all three.
 3. **Config.** `gen-config.sh` writes `/workspace/llama-swap.generated.yaml` with only the presets whose files are
    downloaded and whose estimated VRAM fits (formula in the script header). An uploaded `/workspace/llama-swap.yaml`
    is used instead, if present. If nothing fits, the boot fails with that reason.
@@ -43,6 +48,10 @@ Every preset has exactly one name (no aliases). All have the vision mmproj on th
 | `qwen38-q8-512k-q4kv` | only for reading huge inputs (codebases, logs); not for agentic work | 524288 | **48.3 GB measured** | – | – | yes |
 | `qwen38-q6-256k` | fallback | 262144 | yes | – | yes (`-ts 56,44`) | yes |
 | `qwen38-q4-256k` | fallback for one 32 GB card | 262144 | yes | yes (+ `-cpummproj`) | yes | yes |
+| `inkling2-q8-256k` | Inkling 2 Mini, fits one 32 GB card | 262144 | yes (f16 KV) | **29.5 GB measured** (PRO 4500, q8_0 KV) | – (one GPU only) | yes, one card |
+| `inkling2-q8-352k` | Inkling, longest with the drafter on 32 GB | 360448 | yes (f16 KV) | est. 31.4 GB | – | yes |
+| `inkling2-q8-448k` | Inkling, longest on 32 GB; **no drafter** | 458752 | yes (f16 KV) | est. 30.2 GB | – | yes |
+| `inkling2-q8-512k` | Inkling 512K | 524288 | est. 43.1 GB (f16 KV) | – | – | yes |
 
 Evidence (test session 6), same Kilo task, same prompt and MCPs:
 - `qwen36-q8-256k`: 93 requests, 38K tokens, ~25 min. `qwen38-q8-256k`: 120 requests, 130K tokens, 82 min, a bit
@@ -52,18 +61,21 @@ Evidence (test session 6), same Kilo task, same prompt and MCPs:
 - Removed after testing: the `-medium` / `-low` effort aliases (low effort took *more* tokens and time on agentic
   work, as the Qwen model card warns), Q6 512K with q5_0 KV and Q4 512K with q8_0 KV (garbage output at long context).
 
+Inkling 2 Mini (RTX PRO 4500, 2026-11-25, 256K, DSpark): one Kilo task, 217 requests, ~93K output tokens, 31 min of
+model time. The user rated the result almost a tie with Qwen3.8, on a 32 GB card. Not a controlled comparison.
+
 Sampling is each model card's: Qwen3.8 thinking (temp 1.0, top_p 0.95, top_k 20, min_p 0, presence 0); Qwen3.6
 thinking / precise coding (temp 0.6, same rest). Qwen3.8 runs at its default reasoning effort (xhigh).
 
 ## Renting with it
 
-- **RunPod.** Image `ghcr.io/dennisfederico/llamacpp-qwen38:139997d-v260`; env `QWEN38=Q8`, `QWEN36=Q8`; port
+- **RunPod.** Image `ghcr.io/dennisfederico/llamacpp-qwen38:b12728-v275-cuda13-r3`; env `QWEN38=Q8`, `INKLING=Q8`; port
   `22/tcp`; `startSsh`; container disk 20 GB plus a volume disk of 100 GB at `/workspace`. The container command is
   the image default.
 - **Vast.**
   ```
-  vastai create instance <offer> --image ghcr.io/dennisfederico/llamacpp-qwen38:139997d-v260 --disk 100 \
-    --ssh --direct --cancel-unavail --label qwen-box --onstart-cmd "QWEN38='Q8' QWEN36='Q8' /opt/qwen/start.sh"
+  vastai create instance <offer> --image ghcr.io/dennisfederico/llamacpp-qwen38:b12728-v275-cuda13-r3 --disk 100 \
+    --ssh --direct --cancel-unavail --label qwen-box --onstart-cmd "QWEN38='Q8' INKLING='Q8' /opt/qwen/start.sh"
   ```
   Vast's SSH mode replaces the image command, hence `--onstart-cmd`.
 - **Watch the boot:** `ssh ... 'tail -f /workspace/start.log'`. Re-run `/opt/qwen/start.sh` (with other variables, or
@@ -78,6 +90,9 @@ thinking / precise coding (temp 0.6, same rest). Qwen3.8 runs at its default rea
 | 2026-11-02 | `4095dbdd…` (tag `139997d-v260-20261102`) | `QWEN38` accepts Q8; VRAM-based presets; effort aliases |
 | 2026-11-02 | `c130343e…` (superseded the next day: same scripts) | final presets after session 6; `QWEN36`; default `QWEN38=Q8`; no aliases; 512K estimate fixed (+3,522 MiB per extra 256K) |
 | 2026-11-03 | `f431042b…` (tags `139997d-v260`, `139997d-v260-20261102b`) | comments only (no private paths or log references) for the public GitHub repo |
+| 2026-11-25 | `3bc01cf5…` (tag `b12728-v275-cuda13`) | CUDA 13.0.3, llama.cpp b12728, llama-swap v275, Inkling 2 Mini (Unsloth build, DSpark). Restarts in a loop on RunPod (docker-init): override the command with `/bin/bash -c '/opt/qwen/start.sh; exec sleep infinity'` |
+| 2026-11-25 | `9e97806d…` (tag `b12728-v275-cuda13-r2`) | RunPod restart fix (checked locally with `docker run --init`, not yet on RunPod); Inkling drafter default and VRAM estimate from the 2026-11-25 test. Qwen presets not re-measured on this llama.cpp |
+| 2026-11-30 | `fccc6247…` (tag `b12728-v275-cuda13-r3`) | Inkling presets 352K (drafter) and 448K (no drafter) for 32 GB cards; Inkling VRAM estimate refitted to the with/without drafter measurements. Above 256K unmeasured |
 
 ## Rebuild
 
