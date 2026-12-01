@@ -61,8 +61,14 @@ Evidence (test session 6), same Kilo task, same prompt and MCPs:
 - Removed after testing: the `-medium` / `-low` effort aliases (low effort took *more* tokens and time on agentic
   work, as the Qwen model card warns), Q6 512K with q5_0 KV and Q4 512K with q8_0 KV (garbage output at long context).
 
-Inkling 2 Mini (RTX PRO 4500, 2026-11-25, 256K, DSpark): one Kilo task, 217 requests, ~93K output tokens, 31 min of
-model time. The user rated the result almost a tie with Qwen3.8, on a 32 GB card. Not a controlled comparison.
+Inkling 2 Mini (one RTX PRO 4500 32 GB, `inkling2-q8-256k`, DSpark drafter):
+- 2026-11-25: one Kilo task, 217 requests, ~93K output tokens, 31 min of model time. The user rated the result almost
+  a tie with Qwen3.8.
+- 2026-12-01: a day of Kilo work, 943 requests, 108.8M input tokens (97% reused from the prompt cache), 561K output
+  tokens, ~2 h 50 min of model time over ~8.8 h, 60.8 t/s average generation, contexts up to 231K. The user rated it
+  somewhat better than Qwen3.8 overall, with much better result quality.
+
+Neither is a controlled comparison, but Inkling does it on a 32 GB card where Qwen3.8 Q8 needs 48 GB.
 
 Sampling is each model card's: Qwen3.8 thinking (temp 1.0, top_p 0.95, top_k 20, min_p 0, presence 0); Qwen3.6
 thinking / precise coding (temp 0.6, same rest). Qwen3.8 runs at its default reasoning effort (xhigh).
@@ -92,7 +98,7 @@ thinking / precise coding (temp 0.6, same rest). Qwen3.8 runs at its default rea
 | 2026-11-03 | `f431042b…` (tags `139997d-v260`, `139997d-v260-20261102b`) | comments only (no private paths or log references) for the public GitHub repo |
 | 2026-11-25 | `3bc01cf5…` (tag `b12728-v275-cuda13`) | CUDA 13.0.3, llama.cpp b12728, llama-swap v275, Inkling 2 Mini (Unsloth build, DSpark). Restarts in a loop on RunPod (docker-init): override the command with `/bin/bash -c '/opt/qwen/start.sh; exec sleep infinity'` |
 | 2026-11-25 | `9e97806d…` (tag `b12728-v275-cuda13-r2`) | RunPod restart fix (checked locally with `docker run --init`, not yet on RunPod); Inkling drafter default and VRAM estimate from the 2026-11-25 test. Qwen presets not re-measured on this llama.cpp |
-| 2026-11-30 | `fccc6247…` (tag `b12728-v275-cuda13-r3`) | Inkling presets 352K (drafter) and 448K (no drafter) for 32 GB cards; Inkling VRAM estimate refitted to the with/without drafter measurements. Above 256K unmeasured |
+| 2026-11-30 | `fccc6247…` (tag `b12728-v275-cuda13-r3`) | Inkling presets 352K (drafter) and 448K (no drafter) for 32 GB cards; Inkling VRAM estimate refitted to the with/without drafter measurements. Above 256K unmeasured. First real boot 2026-12-01 on Vast (Inkling only): READY in 15 min, worked |
 
 ## Rebuild
 
