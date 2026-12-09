@@ -1,9 +1,11 @@
 #!/usr/bin/env bash
 # Boot script of the llamacpp-qwen38 image.
-#   RunPod: the container command (runs as PID 1).   Vast: --onstart-cmd "QWEN38='Q8' QWEN36='Q8' /opt/qwen/start.sh"
+#   RunPod: the container command (runs as PID 1).   Vast: --onstart-cmd "QWEN38='Q8' QWEN4='Q8' /opt/qwen/start.sh"
 #
 # QWEN38="Q8" (default) | "Q6" | "Q4" | e.g. "Q4 Q8" | "" (none)   Qwen3.8-27B quants to download, with MTP + mmproj.
 # QWEN36="Q8" | "" (default: none)                                 Qwen3.6-27B Q8_0 (MTP built in) + mmproj.
+# QWEN4="Q8" | "Q6" | "Q5" | "Q4" | "Q3" | "" (default: none)     Qwen4-35B-A3B UD-<q>_K_XL (2 files: weights with
+#                                                                   MTP built in, engram) + mmproj.
 # INKLING="Q8" | "Q4" | "Q8 Q4" | "" (default: none)             Inkling 2 Mini UD quants + DSpark drafters + mmproj.
 #   INKLING_DRAFT=new (default) | old | none                       which drafter the presets use (gen-config.sh).
 # A /workspace/llama-swap.yaml uploaded before boot (or before a re-run) replaces the generated config.
@@ -53,9 +55,10 @@ nvidia-smi --query-gpu=name,memory.total,driver_version --format=csv,noheader ||
 
 Q38="${QWEN38-Q8}"
 Q36="${QWEN36:-}"
+QW4="${QWEN4:-}"
 INK="${INKLING:-}"
-echo "== download: QWEN38='$Q38' QWEN36='$Q36' INKLING='$INK'"
-[ -n "$Q38$Q36$INK" ] || fail "nothing to download: set QWEN38, QWEN36 and/or INKLING"
+echo "== download: QWEN38='$Q38' QWEN36='$Q36' QWEN4='$QW4' INKLING='$INK'"
+[ -n "$(echo "$Q38$Q36$QW4$INK" | tr -d ' ')" ] || fail "nothing to download: set QWEN38, QWEN36, QWEN4 and/or INKLING"
 files=()
 for q in $Q38; do
   case "$q" in
@@ -78,6 +81,22 @@ case "$Q36" in
   *) fail "unknown quant '$Q36' in QWEN36 (only Q8)" ;;
 esac
 files=()
+for q in $QW4; do
+  case "$q" in
+    # The second file is the engram (per-layer token embeddings, 11.5-21.8 GB): llama-server opens it with the first
+    # and reads it from disk on demand (--lazy-mode on), so it needs disk, not VRAM.
+    Q3 | Q4 | Q5 | Q6 | Q8)
+      d="UD-${q}_K_XL"
+      files+=("$d/Qwen4-35B-A3B-$d-00001-of-00002.gguf" "$d/Qwen4-35B-A3B-$d-00002-of-00002.gguf")
+      ;;
+    *) fail "unknown quant '$q' in QWEN4 (use Q8, Q6, Q5, Q4 and/or Q3)" ;;
+  esac
+done
+if [ ${#files[@]} -gt 0 ]; then
+  hf download unsloth/Qwen4-35B-A3B-GGUF "${files[@]}" mmproj-BF16.gguf \
+    --local-dir "$MODELS/Qwen4-35B-A3B-GGUF" > /dev/null || fail "hf download Qwen4"
+fi
+files=()
 for q in $INK; do
   case "$q" in
     Q4 | Q8) files+=("Inkling-2-Mini-UD-${q}_K_XL.gguf") ;;
@@ -90,7 +109,7 @@ if [ ${#files[@]} -gt 0 ]; then
     "${files[@]}" mmproj-F16.gguf dspark-Inkling-2-Mini-Q8_0_Old.gguf dspark-Inkling-2-Mini-Q8_0.gguf \
     --local-dir "$MODELS/Inkling-2-Mini-GGUF" > /dev/null || fail "hf download Inkling 2 Mini"
 fi
-ls -l "$MODELS"/*/*.gguf "$MODELS"/*/MTP/*.gguf 2> /dev/null
+ls -l "$MODELS"/*/*.gguf "$MODELS"/*/MTP/*.gguf "$MODELS"/*/UD-*/*.gguf 2> /dev/null
 df -h "$WS" | tail -1
 
 CONF="$WS/llama-swap.yaml"

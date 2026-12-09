@@ -9,7 +9,7 @@ use), with each box's SSH known_hosts file in `~/.rent-gpu/known_hosts/`. Nothin
 ```text
 Rent a GPU box in Europe and serve my models for Kilo Code, using my prebuilt image.
 
-Models: <both | qwen38 | inkling | any of qwen38, qwen36, inkling>   (default both: Qwen3.8 + Inkling 2 Mini,
+Models: <both | qwen38 | inkling | any of qwen38, qwen36, qwen4, inkling>   (default both: Qwen3.8 + Inkling 2 Mini,
 QWEN38='Q8' INKLING='Q8' on one 48 GB card; they swap, one is loaded at a time)
 Max price: <0.80> $/h all-in. If the best box is under this, rent it without asking; otherwise ask me.
 
@@ -24,14 +24,15 @@ Rules:
 - Keep me posted at each step, and tell me when you need me.
 - Vast CLI: always --raw, `destroy instance <id> -y`, `show instances-v1 --limit 25`.
 
-Image: ghcr.io/dennisfederico/llamacpp-qwen38:b12728-v275-cuda13-r3. It downloads the models named in QWEN38 / QWEN36 /
-INKLING and offers only the presets that fit (image/README.md). Hosts need CUDA 13.0+ (driver 580+). Do not use the tag
+Image: ghcr.io/dennisfederico/llamacpp-qwen38:b12728-v275-cuda13-r4. It downloads the models named in QWEN38 / QWEN36 /
+QWEN4 / INKLING and offers only the presets that fit (image/README.md). Hosts need CUDA 13.0+ (driver 580+). Do not use the tag
 without a -r suffix: it restarts in a loop on RunPod. The Qwen presets have not been re-measured on this llama.cpp: check the
 VRAM after loading them and tell me if it differs from image/README.md.
 
 Box:
 - Best: one 48 GB card (RTX PRO 5000 preferred; A40 / A6000 fit but are 2-3x slower), disk 100 GB for two models,
-  60 GB for one, 140 GB for all three. Also fine: one 64 GB+ card (RTX PRO 6000). 2x 5090 only without Inkling.
+  60 GB for one, 140 GB for three 27B-class models, 160 GB for Qwen3.8 + Qwen4 Q8 + Inkling.
+- Qwen4-35B-A3B (QWEN4='Q8', MoE): est. 45 GB at 256K, unmeasured; on a 32 GB card use QWEN4='Q4' (est. 30 GB). Also fine: one 64 GB+ card (RTX PRO 6000). 2x 5090 only without Inkling.
 - Inkling 2 Mini alone: one 32 GB card is enough (RTX PRO 4500 or 5090, INKLING='Q8', 29.5 GB measured on the PRO 4500
   at 256K), disk 80 GB; it offers 256K, 352K and 448K there (512K needs 48 GB). It needs a single GPU: no multi-GPU
   boxes for it.
@@ -42,7 +43,7 @@ Box:
    - Vast: `vastai search offers 'gpu_ram>=46 num_gpus=1 rentable=true direct_port_count>=1 cuda_vers>=13.0
      reliability>0.97 disk_space>=<disk> geolocation in [<EU countries>,GB,NO,CH,IS]' -o dph_total --raw`
      (and a 64 GB+ search if nothing good). All-in $/h = dph_total + (download GB x inet_down_cost) / 4.
-     Downloads: Qwen3.8 Q8 ~33 GB, Qwen3.6 ~30 GB, Inkling Q8 ~24 GB, plus ~3 GB of image (both: ~60 GB).
+     Downloads: Qwen3.8 Q8 ~33 GB, Qwen3.6 ~30 GB, Qwen4 Q8 ~63 GB (Q4 ~37), Inkling Q8 ~24 GB, plus ~3 GB of image (both: ~60 GB).
    - RunPod: list-gpu-types with include=AVAILABILITY, product=POD, minCudaVersion=13.0; EU data centers only.
      RunPod has no download fees.
    - Prefer faster cards when the price is close (Qwen: PRO 5000 Q8 ~44 t/s, 5090 Q4 ~59 t/s, 2x 3090 ~35 t/s;
@@ -51,10 +52,10 @@ Box:
      renting.
 2. Rent it.
    - Vast: `vastai create instance <offer> --image <image> --disk <disk> --ssh --direct --cancel-unavail
-     --label qwen-box --onstart-cmd "QWEN38='<Q8 or empty>' QWEN36='<Q8 or empty>' INKLING='<Q8 or empty>'
+     --label qwen-box --onstart-cmd "QWEN38='<Q8 or empty>' QWEN36='<Q8 or empty>' QWEN4='<Q8 or empty>' INKLING='<Q8 or empty>'
      /opt/qwen/start.sh"`.
      SSH key: ~/.ssh/vast-ia.
-   - RunPod: create-pod with the image, env QWEN38 / QWEN36 / INKLING (RunPod drops empty values, and QWEN38 defaults to
+   - RunPod: create-pod with the image, env QWEN38 / QWEN36 / QWEN4 / INKLING (RunPod drops empty values, and QWEN38 defaults to
      Q8: to leave it out pass one space, QWEN38=' '), port 22/tcp, startSsh, containerDiskInGb 20, and a volume
      disk of the size above mounted at /workspace. SSH key: ~/.ssh/runpod-io.
 3. Verify the host key before trusting the box.
@@ -67,11 +68,13 @@ Box:
 5. Open the tunnel yourself (in the background):
    `ssh -N -L 127.0.0.1:19091:127.0.0.1:9090 -i <key> -o UserKnownHostsFile=<known_hosts file>
    -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -p <direct port> root@<ip>`.
-   Then send one short request to each model the box offers.
+   Then send one short request to each model the box offers, and check image input with
+   `python scripts/vision.py --base http://127.0.0.1:19091` (a synthetic Unity Game-view screenshot, scored out of 14;
+   reading "SCORE 4270" proves the image reached the model). Report each model's score.
 6. Hand over:
    - Kilo: base URL http://127.0.0.1:19091/v1, any API key, and the model names with their context windows:
      qwen38-q8-256k 262144 (deeper, slower), qwen36-q8-256k 262144 (fast executor),
-     qwen38-q8-512k-q4kv 524288 (only for reading huge inputs, not agentic work),
+     qwen38-q8-512k-q4kv 524288 (only for reading huge inputs, not agentic work), qwen4-q8-256k 262144,
      inkling2-q8-256k 262144, inkling2-q8-352k 360448, inkling2-q8-448k 458752 (no drafter: slower on short
      contexts), inkling2-q8-512k 524288 (48 GB+ only). The contexts above 256K are untested: after the first load of
      each, report its VRAM. Remind me that Kilo needs limit.context (and limit.output, 32768) set for

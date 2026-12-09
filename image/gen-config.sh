@@ -15,6 +15,10 @@
 #                         352K (drafter) and 448K (no drafter) are the largest that fit a 32 GB card; 448K never has a
 #                         drafter. 512K needs ~44 GB (48 GB card, f16 KV). Nothing above 256K measured yet.
 #
+#   qwen4-q8-256k (and -q6-, -q5-, -q4-, -q3-)   Qwen4-35B-A3B UD-<q>_K_XL (MoE, 3B active), 262,144, f16 KV if it fits
+#                         with 4 GB to spare, else q8_0. Own llama.cpp build (b13097). MTP head inside the GGUF; the engram (second file) is
+#                         read from disk on demand and stays out of VRAM. Unmeasured: Q8 est. 45 GB with q8_0 KV.
+#
 # VRAM estimate (MiB), fitted to the measurements of sessions 2-6:
 #   weights + 6108 (MTP draft, mmproj, buffers) + KV,   KV per 262,144 tokens: q8_0 8192, q4_0 4337
 #   + 3522 per extra 262,144 tokens beyond 256K (compute buffers and the draft's context grow too; session 6)
@@ -29,13 +33,14 @@
 #   with the new one (peak in a Kilo task). Other contexts and f16 are extrapolated, assuming compute buffers do not
 #   grow with context (unverified; on Qwen they did).
 #
-# Env overrides: TS (tensor split for 2 GPUs, default 56,44). INKLING_DRAFT = new (default, --spec-draft-n-max 3) |
+# Env overrides: TS (tensor split for 2 GPUs, default 56,44). QWEN4_BIN. INKLING_DRAFT = new (default, --spec-draft-n-max 3) |
 # old (n-max 2) | none; INKLING_DRAFT_N overrides n-max; INKLING_BIN, INKLING_UB (ubatch, default 512).
 set -euo pipefail
 
 M="${1:-/workspace/models}"
 D38="$M/Qwen3.8-27B-GGUF"
 D36="$M/Qwen3.6-27B-MTP-GGUF"
+D4="$M/Qwen4-35B-A3B-GGUF"
 DINK="$M/Inkling-2-Mini-GGUF"
 BIN=/opt/llama.cpp/bin/llama-server
 read -r NGPU VRAM < <(nvidia-smi --query-gpu=memory.total --format=csv,noheader,nounits |
@@ -115,6 +120,58 @@ if [ -f "$F36" ] && fits "$F36" 262144 q8_0; then
   # MTP head is inside the GGUF: no -md.
   preset qwen36-q8-256k "$F36" 262144 q8_0 "" "$D36/mmproj-F16.gguf" "$S36" "$(split)"
 fi
+
+# ---- Qwen4-35B-A3B (mainline b13097 build). Settings from Unsloth's Qwen4 guide (2026-12-08).
+# Estimate (unmeasured, from the GGUF metadata): weights of the first file + 2700 (mmproj BF16 870, compute buffers,
+# MTP draft context) + KV of the 11 full-attention layers (per 262,144 tokens: f16 5632, q8_0 2992) + indexer keys 704
+# + margin 1000, + 6900 on 2+ GPUs. The 30 linear-attention layers have a small fixed state.
+QBIN="${QWEN4_BIN:-/opt/llama.cpp-qwen4/bin/llama-server}"
+S4="--temp 1.0 --top-k 20 --top-p 0.95 --min-p 0 --presence-penalty 0 --repeat-last-n 0"
+qw4_need_mib() { # <weights file> <ctx> <kv>
+  local kv=5632
+  [ "$3" = q8_0 ] && kv=2992
+  local n=$(($(weights_mib "$1") + 2700 + (kv + 704) * $2 / 262144 + 1000))
+  [ "$NGPU" -ge 2 ] && n=$((n + 6900))
+  echo "$n"
+}
+# Thinking on, reasoning effort high (the template's default; xhigh / low / off via chat_template_kwargs
+# reasoning_effort). -ot keeps the engram on the CPU side; --lazy-mode on reads its rows from disk when used.
+qw4_preset() { # <id> <weights file> <ctx> <kv>
+  cat << EOF
+
+  # est. $(qw4_need_mib "$2" "$3" "$4") MiB (incl. margin) of $VRAM; KV $4 (unmeasured)
+  $1:
+    cmd: >
+      $QBIN
+      -m $2
+      -mm $D4/mmproj-BF16.gguf
+      --image-min-tokens 1024
+      -c $3 -b 2048 -ub 1024
+      -cram 8192 -t 8
+      -lm mmap --lazy-mode on -ot per_layer_token_embd=CPU
+      -ngl 999 -fa on -kvo --op-offload $(split)
+      $S4
+      -rea auto --jinja
+      -ctk $4 -ctv $4 --kv-unified
+      --spec-type draft-mtp --spec-draft-n-max 2 -ctkd $4 -ctvd $4
+      --host 127.0.0.1 --port \${PORT} -a $1
+      -np 1 -cb --cache-prompt --cache-idle-slots --slots -to 3600
+      --no-webui -sps 0 -lv 3 --log-colors auto --warmup
+EOF
+}
+for Q in Q8 Q6 Q5 Q4 Q3; do
+  F="$D4/UD-${Q}_K_XL/Qwen4-35B-A3B-UD-${Q}_K_XL-00001-of-00002.gguf"
+  [ -f "$F" ] || continue
+  # f16 only with 4 GB to spare: the estimate is unmeasured (on 48 GB, Q8 gets q8_0, like qwen38-q8-256k).
+  for KV in f16 q8_0; do
+    head=0
+    [ "$KV" = f16 ] && head=4096
+    if [ $(($(qw4_need_mib "$F" 262144 "$KV") + head)) -le "$VRAM" ]; then
+      qw4_preset "qwen4-${Q,,}-256k" "$F" 262144 "$KV"
+      break
+    fi
+  done
+done
 
 # ---- Inkling 2 Mini (Unsloth's llama.cpp build)
 # Drafter default = new, n-max 3: with thinking on (RTX PRO 4500, temp 1.0) 88.6 / 73.5 t/s on a debugging / coding

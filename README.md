@@ -35,6 +35,7 @@ One model is loaded at a time; llama-swap swaps in ~20–30 s. Measurements and 
 | `image/` | Dockerfile, boot script, config generator and docs of the image |
 | `scripts/bench.sh` | llama-bench matrix at several context depths (also in the image) |
 | `scripts/niah.py` | multi-needle "needle in a haystack" test against llama-swap |
+| `scripts/vision.py` | image-input check: a synthetic Unity Game-view screenshot, scored against its known layout |
 | `scripts/bootstrap.sh`, `scripts/llama-swap*.yaml` | the setup used before the image existed (build on the box) |
 
 ## Requirements
