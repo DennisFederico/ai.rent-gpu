@@ -1,8 +1,8 @@
 # rent-gpu
 
 Rent a GPU box in Europe on demand (Vast.ai or RunPod) and serve local-style LLMs to a coding agent (Kilo Code)
-through an SSH tunnel, using a prebuilt Docker image. Built for Unity game development with Qwen3.8-27B and
-Qwen3.6-27B, as a stopgap until buying a local AI server makes sense.
+through an SSH tunnel, using a prebuilt Docker image. Built for Unity game development with Qwen4-35B-A3B, Muse Glimmer 1.5
+30B and Inkling 2 Mini, as a stopgap until buying a local AI server makes sense.
 
 ## How it works
 
@@ -15,13 +15,15 @@ Qwen3.6-27B, as a stopgap until buying a local AI server makes sense.
    [`RENT_PROMPT.md`](RENT_PROMPT.md). It keeps a ledger of rentals in `~/.rent-gpu/RENTALS.md`, outside this repo
    (template: [`RENTALS.template.md`](RENTALS.template.md)).
 
-## Models (one 48 GB card, e.g. RTX PRO 5000, ~$0.7/h)
+## Models (one 48 GB or 32 GB card)
 
-| Model name | Context | Use it for |
-|---|---:|---|
-| `qwen36-q8-256k` | 262,144 | fast executor: routine agentic work in about a third of the time |
-| `qwen38-q8-256k` | 262,144 | deeper reasoning, slightly better results, ~3× the tokens |
-| `qwen38-q8-512k-q4kv` | 524,288 | reading huge inputs only; agentic work was clearly worse at 512K |
+Every model has vision and at least 256K context, at the best quantization up to Q8 that fits the card.
+
+| Model | 48 GB (e.g. RTX PRO 5000) | 32 GB (e.g. RTX 5090) | Notes |
+|---|---|---|---|
+| Qwen4-35B-A3B | `qwen4-q8-256k` | `qwen4-q5-256k` | MoE, the fastest |
+| Muse Glimmer 1.5 30B | `glimmer15-q8-256k` | `glimmer15-q8-256k` | dense; best published benchmarks of the three |
+| Inkling 2 Mini | `inkling2-q8-256k` to `-512k` | `inkling2-q8-256k` to `-448k` | proven in a full day of Kilo work |
 
 One model is loaded at a time; llama-swap swaps in ~20–30 s. Measurements and the reasons behind each choice are in
 [`image/README.md`](image/README.md).

@@ -9,16 +9,16 @@ Lives in `~/.rent-gpu/RENTALS.md` (outside any repo, never committed); per-box S
 (none)
 
 <!-- Template, while a box is running:
-- Provider / id: Vast 12345678 (offer 23456789), label qwen-box
+- Provider / id: Vast 12345678 (offer 23456789), label model-box
 - Card, location: RTX PRO 5000 48 GB, Spain
 - Price: $0.71/h all-in (GPU $0.66 + disk $0.05; downloads $0.004/GB)
 - Started: 2026-11-02 09:15 UTC
-- Models: QWEN38='Q8' QWEN36='Q8' -> qwen38-q8-256k, qwen36-q8-256k, qwen38-q8-512k-q4kv
+- Models: QWEN4=auto GLIMMER=auto INKLING=auto -> qwen4-q8-256k, glimmer15-q8-256k, inkling2-q8-256k
 - SSH: root@1.2.3.4 -p 41234, key ~/.ssh/vast-ia, known_hosts ~/.rent-gpu/known_hosts/vast-12345678 (SHA256:...)
 - Tunnel (PowerShell): ssh -N -L 127.0.0.1:19091:127.0.0.1:9090 -i $HOME\.ssh\vast-ia `
     -o UserKnownHostsFile=$HOME\.rent-gpu\known_hosts\vast-12345678 `
     -o StrictHostKeyChecking=yes -o ServerAliveInterval=30 -p 41234 root@1.2.3.4
-- Kilo: http://127.0.0.1:19091/v1; qwen38-q8-256k / qwen36-q8-256k context 262144, qwen38-q8-512k-q4kv 524288
+- Kilo: http://127.0.0.1:19091/v1; all of them context 262144
 - Changes: (time, what)
 -->
 
